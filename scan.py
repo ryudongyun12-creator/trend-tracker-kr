@@ -32,6 +32,7 @@ SEOUL = ZoneInfo("Asia/Seoul")
 WORKERS = 6
 CALENDAR_DAYS = 800      # 200일선 상승 기간을 1년 넘게 셀 수 있는 만큼
 CLOSE_READY = dt.time(15, 45)   # 이 시각 전에 돌면 그날 장중 시세는 쓰지 않음
+CHART_WEEKS = 52         # 화면에 그리는 주봉 개수
 MIN_OK = 0.95            # 시세를 이만큼도 못 받으면 실패로 처리해 지난 결과를 그대로 둠
 TIERS = [(10e12, "10조 원 이상"), (1e12, "1조~10조 원"), (3e11, "3천억~1조 원"), (1e11, "1천억~3천억 원"), (0, "1천억 원 미만")]
 _local = threading.local()
@@ -115,8 +116,8 @@ def prices(symbol, end):
     d.index = pd.to_datetime(d.pop("Date"))
     d = d.astype(float)
     d = d[(d["Close"] > 0) & (d.index <= pd.Timestamp(end))]
-    # 거래정지일은 고가·저가가 0으로 오므로 종가로 채움
-    for col in ("High", "Low"):
+    # 거래정지일은 시가·고가·저가가 0으로 오므로 종가로 채움
+    for col in ("Open", "High", "Low"):
         d[col] = d[col].where(d[col] > 0, d["Close"])
     return d
 
@@ -152,15 +153,31 @@ def metrics(d):
     }
 
 
+def whole(values):
+    return [None if np.isnan(v) else int(round(v)) for v in values]
+
+
+def weekly_chart(d):
+    """최근 52주 주봉 [시가, 고가, 저가, 종가]와 매주 마지막 거래일의 50·150·200일선."""
+    c = d["Close"]
+    t = d.assign(**{f"m{w}": c.rolling(w).mean() for w in (50, 150, 200)})
+    how = {"Open": "first", "High": "max", "Low": "min", "Close": "last", "m50": "last", "m150": "last", "m200": "last"}
+    g = t.groupby(t.index.to_period("W")).agg(how).iloc[-CHART_WEEKS:]
+    return [whole(g[k]) for k in how]
+
+
 def index_info(symbol, name, end):
     c = prices(symbol, end)["Close"]
+    year = c.index[-252:]
     ma = c.rolling(200).mean()
     above = (c > ma)[ma.notna()].to_numpy()
     changed = np.flatnonzero(above != above[-1])
     return {"name": name, "date": c.index[-1].strftime("%Y-%m-%d"), "close": round(float(c.iloc[-1]), 2),
             "ma200": round(float(ma.iloc[-1]), 2), "above": bool(above[-1]),
             "days": int(len(above) - 1 - changed[-1]) if len(changed) else int(len(above)),
-            "days_capped": not len(changed)}
+            "days_capped": not len(changed), "chg": round(float(c.iloc[-1] / c.iloc[-2] - 1), 5),
+            "from": year[0].strftime("%Y-%m-%d"), "line": [round(float(v), 1) for v in c[year]],
+            "line200": [round(float(v), 1) for v in ma[year]]}
 
 
 def scan_one(code, end, day):
@@ -175,6 +192,8 @@ def scan_one(code, end, day):
     if not m:
         return code, "new", None
     m["value"] = float((d["Close"] * d["Volume"]).iloc[-20:].mean())
+    m["chg"] = float(d["Close"].iloc[-1] / d["Close"].iloc[-2] - 1)
+    m["chart"] = weekly_chart(d)
     return code, "ok", m
 
 
@@ -212,9 +231,9 @@ def main():
         return float(f"{float(x):.{n}g}")
 
     cols = ["t", "name", "market", "mcap", "tier", "sector", "price", "value", "rs", "from_high", "from_low",
-            "trend_days", "c1", "c2", "c4", "c5", "c6", "c7"]
+            "trend_days", "c1", "c2", "c4", "c5", "c6", "c7", "chg", "chart"]
     rows = [[x.code, x.name, x.market, x.mcap, tier(x.mcap), ind.get(x.code, "미분류"), x.price, r(x.value, 4), int(x.rs),
-             r(x.from_high), r(x.from_low), int(x.trend_days), int(x.c1), int(x.c2), int(x.c4), int(x.c5), int(x.c6), int(x.c7)]
+             r(x.from_high), r(x.from_low), int(x.trend_days), int(x.c1), int(x.c2), int(x.c4), int(x.c5), int(x.c6), int(x.c7), r(x.chg), x.chart]
             for x in keep.itertuples(index=False)]
     meta = {"time_kst": now.strftime("%Y-%m-%d %H:%M"), "timestamp": now.timestamp(), "price_date": index[0]["date"],
             "source": "naver", "universe": int(len(uni)), "evaluated": int(len(df)),

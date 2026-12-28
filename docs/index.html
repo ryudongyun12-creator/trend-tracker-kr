@@ -132,8 +132,7 @@ td.rs{font-weight:750}
 .how ol{margin:0;padding:0;list-style:none;counter-reset:c}
 .how li{counter-increment:c;display:flex;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
 .how li::before{content:counter(c);flex:0 0 22px;font-weight:800;color:var(--up)}
-.notes{margin-top:26px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px 48px;font-size:14px;color:var(--muted)}
-footer{margin-top:32px;padding-block:18px 40px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+.notes{margin-block:26px 48px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px 48px;font-size:14px;color:var(--muted)}
 :focus-visible{outline:3px solid var(--down);outline-offset:2px}
 @media (max-width:760px){
   .board .big b{font-size:clamp(25px,7.6vw,46px)}
@@ -162,7 +161,7 @@ footer{margin-top:32px;padding-block:18px 40px;border-top:1px solid var(--line);
 <main id="app" hidden>
   <div class="board" id="idx" aria-label="지수가 200일선 위인지"></div>
   <div class="wrap">
-    <p class="idxnote">지수가 200일선 위면 빨강, 아래면 파랑으로 칠합니다. 2014~2026년 백테스트에서 지수가 200일선 위일 때는 8개 조건을 충족한 종목이 같은 시장의 전 종목 평균보다 코스피에서 월 0.59%p, 코스닥에서 월 0.65%p 더 올랐습니다(2주마다 교체, 거래비용 0.5% 차감). 200일선 아래일 때는 이런 이점이 확인되지 않았습니다. 지수 상태는 참고 정보이며 종목을 거르는 데는 쓰지 않습니다.</p>
+    <p class="idxnote">지수가 200일선 위면 빨강, 아래면 파랑으로 칠합니다. 2014~2026년 백테스트에서 지수가 200일선 위일 때는 8개 조건을 충족한 종목이 같은 시장의 전 종목 평균보다 코스피에서 월 0.59%p, 코스닥에서 월 0.65%p 더 올랐습니다(2주마다 교체, 거래비용 0.5% 차감). 200일선 아래일 때는 이런 이점이 확인되지 않았습니다.</p>
 
     <section class="list">
       <div class="lead">
@@ -231,8 +230,6 @@ footer{margin-top:32px;padding-block:18px 40px;border-top:1px solid var(--line);
     </div>
   </div>
 </main>
-<footer class="wrap">INTERS 내부 학습용입니다. 데이터와 링크는 개인 공부 목적으로만 사용해 주세요. 국장이 열린 날 저녁에 그날 종가로 자동 갱신됩니다.</footer>
-
 <script>
 "use strict";
 const TIERS = ["10조 원 이상","1조~10조 원","3천억~1조 원","1천억~3천억 원","1천억 원 미만"];

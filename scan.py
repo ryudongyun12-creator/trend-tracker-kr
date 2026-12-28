@@ -82,21 +82,29 @@ def get(url, **params):
             time.sleep(2 * 2 ** attempt)
 
 
-def pages(url, key):
-    out, page = [], 1
-    while True:
-        js = get(url, page=page, pageSize=100).json()
-        out += js[key]
-        if page * 100 >= js.get("totalCount", 0) or not js[key]:
-            return out
-        page += 1
+def pages(url):
+    """목록을 끝까지 받음. 시가총액순이라 받는 사이 순서가 바뀌면 빠지는 종목이 생기므로, 전체 개수가 찰 때까지 다시 훑음."""
+    found = {}
+    for _ in range(5):
+        page, total = 1, 0
+        while True:
+            js = get(url, page=page, pageSize=100).json()
+            found.update((x["itemCode"], x) for x in js["stocks"])
+            total = js.get("totalCount", 0)
+            if page * 100 >= total or not js["stocks"]:
+                break
+            page += 1
+        if len(found) >= total:
+            return list(found.values())
+    log(f"  목록이 {total:,}개 중 {len(found):,}개만 모였습니다: {url}")
+    return list(found.values())
 
 
 def universe():
     """코스피·코스닥 보통주. ETF·ETN과 우선주(코드 끝이 0이 아님), 스팩은 뺌."""
     rows = []
     for market, name in (("KOSPI", "코스피"), ("KOSDAQ", "코스닥")):
-        found = [x for x in pages(f"{LIST}/marketValue/{market}", "stocks")
+        found = [x for x in pages(f"{LIST}/marketValue/{market}")
                  if x["stockEndType"] == "stock" and x["itemCode"].endswith("0") and "스팩" not in x["stockName"]]
         if len(found) < 500:
             raise RuntimeError(f"{name} 종목 목록이 {len(found)}개뿐입니다")
@@ -114,7 +122,7 @@ def industries():
         return out
     for g in groups:
         try:
-            out.update({x["itemCode"]: g["name"] for x in pages(f"{LIST}/industry/{g['no']}", "stocks")})
+            out.update({x["itemCode"]: g["name"] for x in pages(f"{LIST}/industry/{g['no']}")})
         except Exception as e:
             log(f"  업종 '{g['name']}' 실패({type(e).__name__})")
     return out

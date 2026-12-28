@@ -39,7 +39,8 @@ CHART_WEEKS = 52         # 화면에 그리는 주봉 개수
 AFTER_MARKET_END = dt.time(20, 0)   # 애프터마켓(16~20시)이 끝나야 네이버의 그날 종가가 더 바뀌지 않음
 MIN_OK = 0.95            # 시세를 이만큼도 못 받으면 실패로 처리해 지난 결과를 그대로 둠
 TIERS = [(10e12, "10조 원 이상"), (1e12, "1조~10조 원"), (3e11, "3천억~1조 원"), (1e11, "1천억~3천억 원"), (0, "1천억 원 미만")]
-NEWS_DAYS, NEWS_PER_STOCK = 14, 3
+NEWS_DAYS, NEWS_PER_STOCK = 14, 5
+OLD_NEWS_DAYS, OLD_NEWS_PER_STOCK = 90, 3   # 14일 안에 없을 때만 씀
 # 영문자를 한글로 읽은 이름(삼성에스디에스)은 기사 제목에 삼성SDS로 나오므로 되돌릴 때 씀. 긴 것부터 찾음
 LETTERS = {"더블유": "W", "에이치": "H", "에이": "A", "에프": "F", "아이": "I", "제이": "J", "케이": "K", "에스": "S", "브이": "V",
            "엑스": "X", "와이": "Y", "제트": "Z", "비": "B", "씨": "C", "디": "D", "이": "E", "지": "G", "엘": "L", "엠": "M", "엔": "N",
@@ -149,12 +150,12 @@ def label(title):
     return "호재" if GOOD.search(title) and not BAD.search(title) else ""
 
 
-def stock_news(code, name, all_names, since):
+def stock_news(code, name, all_names, today):
     """최근 기사와 공시 [종목 코드, 날짜, 출처, 제목, 주소, 구분]. 보조 정보라서 못 받으면 비워 둠."""
     plain = name.replace(" ", "").upper()
     names = {plain, latin_name(plain)}
     longer = sorted({n for n in all_names if n not in names and any(k in n for k in names)}, key=len, reverse=True)
-    out = []
+    out, since = [], today - dt.timedelta(days=OLD_NEWS_DAYS)
     try:
         for group in get(f"{NEWS}/{code}", page=1, pageSize=20).json():
             x = group["items"][0]
@@ -173,8 +174,11 @@ def stock_news(code, name, all_names, since):
         if x[3] not in seen:
             seen.add(x[3])
             unique.append(x)
+    recent = [x for x in unique if x[1] >= str(today - dt.timedelta(days=NEWS_DAYS))]
+    if not recent:
+        return unique[:OLD_NEWS_PER_STOCK]
     # 구분이 붙은 것부터 고르고, 화면에는 최신순으로 둠
-    return sorted(sorted(unique, key=lambda x: not x[5])[:NEWS_PER_STOCK], key=lambda x: x[1], reverse=True)
+    return sorted(sorted(recent, key=lambda x: not x[5])[:NEWS_PER_STOCK], key=lambda x: x[1], reverse=True)
 
 
 def last_day(now):
@@ -302,9 +306,8 @@ def main():
     keep = df[df["score"] >= 7].sort_values(["score", "rs"], ascending=False)
     ind = industries()
     names = {n.replace(" ", "").upper() for n in uni["name"]}
-    since = now.date() - dt.timedelta(days=NEWS_DAYS)
     with ThreadPoolExecutor(WORKERS) as ex:
-        news = [x for xs in ex.map(lambda x: stock_news(x[0], x[1], names, since), zip(keep["code"], keep["name"])) for x in xs]
+        news = [x for xs in ex.map(lambda x: stock_news(x[0], x[1], names, now.date()), zip(keep["code"], keep["name"])) for x in xs]
     news.sort(key=lambda x: x[1], reverse=True)
     log(f"뉴스와 공시 {len(news)}건")
 

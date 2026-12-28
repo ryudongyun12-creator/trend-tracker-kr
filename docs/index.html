@@ -85,7 +85,8 @@ input[type=search]{width:210px;max-width:100%}
 
 /* 종목 차트판 */
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));border-top:1px solid var(--line);border-left:1px solid var(--line)}
-.card{display:flex;flex-direction:column;color:inherit;text-decoration:none;padding:16px 16px 14px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.cell{display:flex;flex-direction:column;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+.card{flex:1;display:flex;flex-direction:column;color:inherit;text-decoration:none;padding:16px 16px 14px}
 .card:hover{background:var(--soft)}
 .card .top,.card .px{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
 .card .nm{font-size:18px;font-weight:750;letter-spacing:-0.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -133,24 +134,26 @@ td.rs{font-weight:750}
 .how li{counter-increment:c;display:flex;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
 .how li::before{content:counter(c);flex:0 0 22px;font-weight:800;color:var(--up)}
 .notes{margin-block:26px 48px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px 48px;font-size:14px;color:var(--muted)}
-/* 화면 아래에 흐르는 종목 뉴스 */
-.ticker{position:fixed;inset:auto 0 0;z-index:5;display:flex;align-items:stretch;background:#15171C;color:#fff;border-top:1px solid rgb(255 255 255/.18);padding-bottom:env(safe-area-inset-bottom,0px)}
-body.has-ticker{padding-bottom:calc(48px + env(safe-area-inset-bottom,0px))}
-.ticker>strong{flex:none;display:flex;align-items:center;padding-inline:16px;background:var(--up-field);font-size:15px;font-weight:800;letter-spacing:-0.02em}
-.ticker .lane{flex:1;overflow:hidden}
-.ticker .run{display:flex;width:max-content;animation:flow var(--t,60s) linear infinite}
-.ticker .run>div{display:flex;flex:none}
-.ticker .lane:hover .run,.ticker .lane:focus-within .run,.ticker.paused .run{animation-play-state:paused}
+/* 종목마다 밑에서 흐르는 뉴스 */
+.news{container-type:inline-size;overflow:hidden;background:#15171C;color:#fff;height:40px}
+.news.none{display:flex;align-items:center;padding-inline:16px;background:var(--soft);color:var(--muted);font-size:13px}
+.run{display:flex;width:max-content;animation:flow var(--t,20s) linear infinite paused}
+.news.on .run{animation-play-state:running}
+.news:hover .run,.news:focus-within .run,.still .news .run{animation-play-state:paused}
 @keyframes flow{to{transform:translateX(-50%)}}
-.ticker a{display:flex;align-items:center;gap:9px;height:48px;padding-inline:20px;color:#fff;text-decoration:none;white-space:nowrap;font-size:15px}
-.ticker a:hover span{text-decoration:underline;text-underline-offset:3px}
-.ticker a:focus-visible{outline-color:#fff;outline-offset:-4px}
-.ticker em{font-style:normal;font-size:13px;font-weight:700;padding:1px 7px;border-radius:3px;background:var(--up-field)}
-.ticker em.warn{background:#fff;color:#15171C}
-.ticker small{font-size:13px;color:#B4B9C4}
-.ticker button{flex:none;width:48px;border:0;border-left:1px solid rgb(255 255 255/.18);background:none;color:#fff;cursor:pointer;display:grid;place-items:center}
-.ticker button svg{width:16px;height:16px;fill:currentColor}
-@media (prefers-reduced-motion:reduce){.ticker .run{animation:none}.ticker .lane{overflow-x:auto}.ticker .copy,.ticker button{display:none!important}}
+.run>div{display:flex;flex:none;min-width:100cqw}
+.run a{display:flex;align-items:center;gap:8px;height:40px;padding-inline:16px;color:#fff;text-decoration:none;white-space:nowrap;font-size:14px}
+.run a:hover span{text-decoration:underline;text-underline-offset:3px}
+.run a:focus-visible{outline-color:#fff;outline-offset:-4px}
+.run em{font-style:normal;font-size:13px;font-weight:700;line-height:1.4;padding:1px 6px;border-radius:3px;background:var(--up-field)}
+.run em.warn{background:#fff;color:#15171C}
+.run small{font-size:13px;color:#B4B9C4}
+.cell .news{margin:0 10px 10px;border-radius:5px}
+.cell .news.none{padding-inline:6px;background:none}
+td.newscell{padding:0}
+tr.has-news td{border-bottom:0}
+@media (prefers-color-scheme: dark){.news{background:#262932}}
+@media (prefers-reduced-motion:reduce){.run{animation:none}.news{overflow-x:auto}.run .copy,#pause{display:none!important}}
 :focus-visible{outline:3px solid var(--down);outline-offset:2px}
 @media (max-width:760px){
   .board .big b{font-size:clamp(25px,7.6vw,46px)}
@@ -222,6 +225,7 @@ body.has-ticker{padding-bottom:calc(48px + env(safe-area-inset-bottom,0px))}
           <label class="sel">정렬 <select id="sort"></select></label>
           <button type="button" class="linkbtn" id="reset">필터 초기화</button>
           <button type="button" class="linkbtn" id="csv">CSV 받기</button>
+          <button type="button" class="linkbtn" id="pause">뉴스 멈추기</button>
         </div>
         <div class="key" id="key"><span><i class="box" style="background:var(--up)"></i>오른 주</span><span><i class="box" style="background:var(--down)"></i>내린 주</span><span><i style="color:var(--ma50)"></i>50일선</span><span><i style="color:var(--ma150)"></i>150일선</span><span><i style="color:var(--ma200)"></i>200일선</span></div>
       </div>
@@ -245,19 +249,14 @@ body.has-ticker{padding-bottom:calc(48px + env(safe-area-inset-bottom,0px))}
       <p>RS는 IBD 상대강도 점수를 재현한 근사치입니다. 최근 3개월 수익률에 40%, 6·9·12개월 수익률에 각 20% 가중치를 준 뒤 코스피와 코스닥 종목을 합쳐 1~99 백분위로 환산합니다.</p>
       <p>처음에는 20일 평균 거래대금이 10억 원 이상인 종목만 보여 줍니다. 사고팔기 어려운 종목을 빼려고 정한 값으로, 백테스트에도 같은 기준을 썼습니다. 위에서 '전체'로 바꿀 수 있습니다.</p>
       <p>ETF·ETN, 우선주, 스팩, 거래가 정지된 종목, 상장 1년 미만 종목은 뺐습니다. 시세, 시가총액, 업종은 네이버 금융 기준이며 시가총액은 스캔할 때의 값입니다. 네이버의 종가에는 오후 4~8시 애프터마켓 거래가 들어가 오후 3시 30분 종가와 다를 수 있습니다. 차트는 최근 52주 주봉입니다.</p>
-      <p>아래에 흐르는 뉴스는 목록에 보이는 종목의 최근 14일 네이버 금융 기사와 공시입니다. 스캔할 때 함께 받으며, 제목에 종목 이름이 있는 기사만 씁니다. "호재"는 제목에 수주, 공급계약, 흑자전환, 최대 실적, 허가, 자사주 취득, 배당 결정 같은 낱말이 있으면 자동으로 붙고, "주의"는 투자경고, 거래정지, 유상증자, 계약 해지 같은 낱말에 붙습니다. 제목만 보고 나눈 것이라 내용과 다를 수 있습니다.</p>
+      <p>종목 밑에 흐르는 뉴스는 그 종목의 최근 14일 네이버 금융 기사와 공시이며, 종목당 5건까지 보여 줍니다. 14일 안에 없으면 90일 안의 최신 3건을 보여 주니 날짜를 확인해 주세요. 스캔할 때 함께 받으며, 제목에 종목 이름이 있는 기사만 씁니다. "호재"는 제목에 수주, 공급계약, 흑자전환, 최대 실적, 허가, 자사주 취득, 배당 결정 같은 낱말이 있으면 자동으로 붙고, "주의"는 투자경고, 거래정지, 유상증자, 계약 해지 같은 낱말에 붙습니다. 제목만 보고 나눈 것이라 내용과 다를 수 있습니다.</p>
     </div>
   </div>
 </main>
-<aside class="ticker" id="ticker" aria-label="목록에 보이는 종목의 최근 뉴스" hidden>
-  <strong>종목 뉴스</strong>
-  <div class="lane"><div class="run" id="run"></div></div>
-  <button type="button" id="pause" aria-label="뉴스 멈추기"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h4v12H3zM9 2h4v12H9z"/></svg></button>
-</aside>
 <script>
 "use strict";
 const TIERS = ["10조 원 이상","1조~10조 원","3천억~1조 원","1천억~3천억 원","1천억 원 미만"];
-const S = {rows:[], meta:null, markets:new Set(), tiers:new Set(), sectors:new Set(), q:"", mode:8, rsMin:70, months:1, minVal:1e9, sort:"rs", dir:-1, view:"chart", limit:60, allSec:false, news:[], newsKey:""};
+const S = {rows:[], meta:null, markets:new Set(), tiers:new Set(), sectors:new Set(), q:"", mode:8, rsMin:70, months:1, minVal:1e9, sort:"rs", dir:-1, view:"chart", limit:60, allSec:false, news:new Map()};
 const $ = id => document.getElementById(id);
 const fmtWon = v => v == null ? "-" : v >= 1e12 ? (v/1e12).toLocaleString("ko-KR", {maximumFractionDigits:1}) + "조 원" : Math.round(v/1e8).toLocaleString("ko-KR") + "억 원";
 const fmtPct = (v, sign) => v == null ? "-" : (sign && v > 0 ? "+" : "") + (v*100).toFixed(1) + "%";
@@ -426,7 +425,6 @@ function render(){
 
   $("shown").textContent = view.length.toLocaleString() + "개 종목 표시";
   $("sort").value = S.sort;
-  ticker(view);
   const chartView = S.view === "chart";
   $("cards").hidden = !chartView; $("key").hidden = !chartView; $("tablebox").hidden = chartView;
   const left = view.length - S.limit;
@@ -444,7 +442,10 @@ function render(){
     const tr = el("tr"), d = td(text, "empty"); d.colSpan = COLS.length; tr.appendChild(d); body.appendChild(tr); return;
   }
   const rows = view.slice(0, S.limit);
-  if (chartView){ cards.append(...rows.map(r => card(r, names))); return; }
+  if (chartView){ 
+    cards.append(...rows.map(r => { const c = el("div", "cell"); c.append(card(r, names), newsBar(r)); return c; }));
+    startNews(cards); return;
+  }
   const frag = document.createDocumentFragment();
   rows.forEach(r => {
     const tr = el("tr");
@@ -463,44 +464,42 @@ function render(){
     r.conds.forEach((c, i) => { const cell = el("i", c ? "on" : null, i + 1); cell.title = (i + 1) + ". " + names[i] + (c ? " (충족)" : " (미충족)"); strip.appendChild(cell); });
     tr.appendChild(td(strip));
     frag.appendChild(tr);
+    if (S.news.has(r.t)){
+      const nt = el("tr"), nd = td(newsBar(r), "newscell"); nd.colSpan = COLS.length;
+      tr.className = "has-news"; nt.appendChild(nd); frag.appendChild(nt);
+    }
   });
   body.appendChild(frag);
+  startNews(body);
 }
 
-// 목록에 보이는 종목의 뉴스. 종목당 2건, 모두 40건까지: 호재·주의를 먼저 고르고 최신순으로 흘림
-function ticker(view){
-  const byCode = new Map(view.map(r => [r.t, r])), used = new Map();
-  const picked = S.news.filter(n => byCode.has(n.t)).sort((a, b) => !a.tag - !b.tag)
-    .filter(n => { const k = used.get(n.t) || 0; used.set(n.t, k + 1); return k < 2; })
-    .slice(0, 40).sort((a, b) => b.date.localeCompare(a.date));
-  const key = picked.map(n => n.url).join();
-  if (key === S.newsKey) return;
-  S.newsKey = key;
-  $("ticker").hidden = !picked.length; document.body.classList.toggle("has-ticker", picked.length > 0);
-  if (!picked.length) return;
-  const group = copy => {
-    const g = el("div", copy ? "copy" : null); if (copy) g.setAttribute("aria-hidden", "true");
-    picked.forEach(n => {
-      const a = el("a"); a.target = "_blank"; a.rel = "noopener"; if (/^https:/.test(n.url)) a.href = n.url;
-      if (copy) a.tabIndex = -1;
-      if (n.tag) a.appendChild(el("em", n.tag === "주의" ? "warn" : null, n.tag));
-      const [, m, d] = n.date.split("-").map(Number);
-      // 제목에 종목 이름이 있으면 그 자리를 굵게, 없으면 앞에 붙임
-      const name = byCode.get(n.t).name, at = n.title.indexOf(name), title = el("span");
-      if (at < 0) a.appendChild(el("b", null, name));
-      if (at < 0) title.textContent = n.title;
-      else title.append(n.title.slice(0, at), el("b", null, name), n.title.slice(at + name.length));
-      a.append(title, el("small", null, `${n.src} ${m}/${d}`));
-      g.appendChild(a);
-    });
-    return g;
-  };
-  const run = $("run"), first = group(false);
-  run.replaceChildren(first);
-  // 짧은 목록도 화면을 채우도록 되풀이하고, 같은 묶음을 뒤에 붙여 끊김 없이 이음
-  const times = Math.max(1, Math.ceil(innerWidth / first.offsetWidth));
-  for (let i = 1; i < times * 2; i++) run.appendChild(group(true));
-  run.style.setProperty("--t", Math.round(first.offsetWidth * times / 75) + "s");
+// 종목 밑에 흐르는 뉴스 띠. 화면에 보이는 띠만 움직임
+const onScreen = new IntersectionObserver(es => es.forEach(e => e.target.classList.toggle("on", e.isIntersecting)));
+function newsBar(r){
+  const list = S.news.get(r.t);
+  if (!list) return el("div", "news none", "최근 90일 안에 찾은 뉴스가 없습니다.");
+  const bar = el("div", "news"), run = el("div", "run"), group = el("div");
+  list.forEach(n => {
+    const a = el("a"); a.target = "_blank"; a.rel = "noopener"; if (/^https:/.test(n.url)) a.href = n.url;
+    if (n.tag) a.appendChild(el("em", n.tag === "주의" ? "warn" : null, n.tag));
+    const [, m, d] = n.date.split("-").map(Number);
+    a.append(el("span", null, n.title), el("small", null, `${n.src} ${m}/${d}`));
+    group.appendChild(a);
+  });
+  run.appendChild(group); bar.appendChild(run);
+  return bar;
+}
+// 화면에 붙인 뒤 폭을 재고, 같은 묶음을 하나 더 붙여 끊김 없이 이음
+function startNews(root){
+  onScreen.disconnect();
+  const bars = [...root.querySelectorAll(".news:not(.none)")].map(bar => ({bar, run:bar.firstChild, w:bar.firstChild.firstChild.offsetWidth}));
+  bars.forEach(({bar, run, w}) => {
+    const c = run.firstChild.cloneNode(true); c.className = "copy"; c.setAttribute("aria-hidden", "true");
+    c.querySelectorAll("a").forEach(a => { a.tabIndex = -1; });
+    run.appendChild(c);
+    run.style.setProperty("--t", Math.round(w / 45) + "s");
+    onScreen.observe(bar);
+  });
 }
 
 function downloadCsv(){
@@ -526,7 +525,10 @@ async function load(){
     const js = await res.json();
     S.meta = js.meta;
     S.rows = js.rows.map(row => Object.fromEntries(js.cols.map((c, i) => [c, row[i]])));
-    S.news = (js.news || []).map(([t, date, src, title, url, tag]) => ({t, date, src, title, url, tag}));
+    (js.news || []).forEach(([t, date, src, title, url, tag]) => {
+      if (!S.news.has(t)) S.news.set(t, []);
+      S.news.get(t).push({date, src, title, url, tag});
+    });
   } catch (e) {
     $("sub").textContent = "데이터를 불러오지 못했습니다.";
     showMsg(e.message === "nodata"
@@ -557,9 +559,7 @@ async function load(){
   COLS.forEach(c => { const o = el("option", null, c.label); o.value = c.key; $("sort").appendChild(o); });
   $("sort").addEventListener("change", e => { sortBy(e.target.value); });
   $("pause").addEventListener("click", () => {
-    const off = $("ticker").classList.toggle("paused");
-    $("pause").setAttribute("aria-label", off ? "뉴스 다시 흘리기" : "뉴스 멈추기");
-    $("pause").querySelector("path").setAttribute("d", off ? "M4 2l10 6-10 6z" : "M3 2h4v12H3zM9 2h4v12H9z");
+    $("pause").textContent = document.body.classList.toggle("still") ? "뉴스 다시 흘리기" : "뉴스 멈추기";
   });
   $("more").addEventListener("click", () => { S.limit = Infinity; render(); });
   $("rsMin").addEventListener("change", e => { S.rsMin = Number(e.target.value); render(); });

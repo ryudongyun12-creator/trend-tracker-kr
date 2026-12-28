@@ -1,0 +1,231 @@
+# -*- coding: utf-8 -*-
+"""
+INTERS 국장 트렌드 템플릿 트래커: 매일 스캔 (GitHub Actions가 국장 마감 뒤 실행)
+
+마크 미너비니의 트렌드 템플릿 8개 조건을 코스피·코스닥 보통주에 적용합니다. 조건과 계산식은 미장 사이트
+(trend-tracker 저장소의 trend_scan.py)와 같고, 시세·시가총액·업종은 네이버 금융에서 받습니다. 코스피·코스닥 지수가 200일선 위인지도 함께 저장합니다.
+
+    python kr_scan.py state      # state/trend.json 저장
+"""
+
+import datetime as dt
+import json
+import os
+import re
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pandas as pd
+import requests
+
+LIST = "https://m.stock.naver.com/api/stocks"
+PRICE = "https://api.finance.naver.com/siseJson.naver"
+TD_MONTH = 21            # 한 달을 21거래일로 셈
+LOW_GAIN, HIGH_WITHIN = 0.30, 0.25
+BASE_RS, BASE_MONTHS = 70, 1
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
+SEOUL = ZoneInfo("Asia/Seoul")
+WORKERS = 6
+CALENDAR_DAYS = 800      # 200일선 상승 기간을 1년 넘게 셀 수 있는 만큼
+CLOSE_READY = dt.time(15, 45)   # 이 시각 전에 돌면 그날 장중 시세는 쓰지 않음
+MIN_OK = 0.95            # 시세를 이만큼도 못 받으면 실패로 처리해 지난 결과를 그대로 둠
+TIERS = [(10e12, "10조 원 이상"), (1e12, "1조~10조 원"), (3e11, "3천억~1조 원"), (1e11, "1천억~3천억 원"), (0, "1천억 원 미만")]
+_local = threading.local()
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def write_json(obj, path):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    os.replace(path + ".tmp", path)
+
+
+def get(url, **params):
+    if not hasattr(_local, "s"):
+        _local.s = requests.Session()
+        _local.s.headers.update(HEADERS)
+    for attempt in range(4):
+        try:
+            r = _local.s.get(url, params=params, timeout=30)
+            r.raise_for_status()
+            return r
+        except requests.RequestException:
+            if attempt == 3:
+                raise
+            time.sleep(2 * 2 ** attempt)
+
+
+def pages(url, key):
+    out, page = [], 1
+    while True:
+        js = get(url, page=page, pageSize=100).json()
+        out += js[key]
+        if page * 100 >= js.get("totalCount", 0) or not js[key]:
+            return out
+        page += 1
+
+
+def universe():
+    """코스피·코스닥 보통주. ETF·ETN과 우선주(코드 끝이 0이 아님), 스팩은 뺌."""
+    rows = []
+    for market, name in (("KOSPI", "코스피"), ("KOSDAQ", "코스닥")):
+        found = [x for x in pages(f"{LIST}/marketValue/{market}", "stocks")
+                 if x["stockEndType"] == "stock" and x["itemCode"].endswith("0") and "스팩" not in x["stockName"]]
+        if len(found) < 500:
+            raise RuntimeError(f"{name} 종목 목록이 {len(found)}개뿐입니다")
+        rows += [(x["itemCode"], x["stockName"], name, float(x["marketValue"].replace(",", "")) * 1e8) for x in found]
+    return pd.DataFrame(rows, columns=["code", "name", "market", "mcap"]).drop_duplicates("code")
+
+
+def industries():
+    """{종목 코드: 네이버 업종}. 보조 정보라서 못 받은 업종은 '미분류'로 둠."""
+    out = {}
+    try:
+        groups = get(f"{LIST}/industry", page=1, pageSize=100).json()["groups"]
+    except Exception as e:
+        log(f"  업종 목록 실패({type(e).__name__})")
+        return out
+    for g in groups:
+        try:
+            out.update({x["itemCode"]: g["name"] for x in pages(f"{LIST}/industry/{g['no']}", "stocks")})
+        except Exception as e:
+            log(f"  업종 '{g['name']}' 실패({type(e).__name__})")
+    return out
+
+
+def last_day(now):
+    """시세를 쓸 마지막 날짜. 장이 끝나기 전에 돌면 어제까지만 씀."""
+    return now.date() if now.time() >= CLOSE_READY else now.date() - dt.timedelta(days=1)
+
+
+def prices(symbol, end):
+    start = end - dt.timedelta(days=CALENDAR_DAYS)
+    text = get(PRICE, symbol=symbol, requestType=1, timeframe="day",
+               startTime=start.strftime("%Y%m%d"), endTime=end.strftime("%Y%m%d")).text
+    rows = re.findall(r'\["(\d{8})",\s*([\d.]+),\s*([\d.]+),\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)', text)
+    d = pd.DataFrame(rows, columns=["Date", "Open", "High", "Low", "Close", "Volume"])
+    d.index = pd.to_datetime(d.pop("Date"))
+    d = d.astype(float)
+    d = d[(d["Close"] > 0) & (d.index <= pd.Timestamp(end))]
+    # 거래정지일은 고가·저가가 0으로 오므로 종가로 채움
+    for col in ("High", "Low"):
+        d[col] = d[col].where(d[col] > 0, d["Close"])
+    return d
+
+
+def metrics(d):
+    d = d.dropna(subset=["Close"])
+    c = d["Close"].to_numpy(dtype=float)
+    if len(c) < 253 or c[-1] <= 0:
+        return None
+    s = pd.Series(c)
+    m50, m150, m200 = (s.rolling(w).mean().to_numpy() for w in (50, 150, 200))
+    p, a, b, e = c[-1], m50[-1], m150[-1], m200[-1]
+    if np.isnan([a, b, e]).any():
+        return None
+    with np.errstate(invalid="ignore"):
+        rising = m200[TD_MONTH:] > m200[:-TD_MONTH]
+    falls = np.flatnonzero(~rising)
+    streak = len(rising) - (falls[-1] + 1) if len(falls) else len(rising)
+    trend_days = streak + TD_MONTH if streak > 0 else 0
+    hi = np.nanmax(d["High"].to_numpy(dtype=float)[-252:])
+    lo = np.nanmin(d["Low"].to_numpy(dtype=float)[-252:])
+    if not (hi > 0 and lo > 0):
+        return None
+
+    def ret(k):
+        return c[-1] / c[-1 - k] - 1
+
+    return {
+        "price": p, "from_high": p / hi - 1, "from_low": p / lo - 1, "trend_days": int(trend_days),
+        "rs_raw": 0.4 * ret(63) + 0.2 * ret(126) + 0.2 * ret(189) + 0.2 * ret(252),
+        "c1": p > b and p > e, "c2": b > e, "c4": a > b and a > e, "c5": p > a,
+        "c6": p >= lo * (1 + LOW_GAIN), "c7": p >= hi * (1 - HIGH_WITHIN),
+    }
+
+
+def index_info(symbol, name, end):
+    c = prices(symbol, end)["Close"]
+    ma = c.rolling(200).mean()
+    above = (c > ma)[ma.notna()].to_numpy()
+    changed = np.flatnonzero(above != above[-1])
+    return {"name": name, "date": c.index[-1].strftime("%Y-%m-%d"), "close": round(float(c.iloc[-1]), 2),
+            "ma200": round(float(ma.iloc[-1]), 2), "above": bool(above[-1]),
+            "days": int(len(above) - 1 - changed[-1]) if len(changed) else int(len(above)),
+            "days_capped": not len(changed)}
+
+
+def scan_one(code, end, day):
+    """(상태, 지표). 마지막 거래일에 거래가 없던 종목(거래정지 등)은 뺌."""
+    try:
+        d = prices(code, end)
+    except requests.RequestException:
+        return code, "fail", None
+    if not len(d) or d.index[-1] != day or d["Volume"].iloc[-1] <= 0:
+        return code, "halt", None
+    m = metrics(d)
+    if not m:
+        return code, "new", None
+    m["value"] = float((d["Close"] * d["Volume"]).iloc[-20:].mean())
+    return code, "ok", m
+
+
+def tier(cap):
+    return next(name for floor, name in TIERS if cap >= floor)
+
+
+def main():
+    started = time.time()
+    state = sys.argv[1] if len(sys.argv) > 1 else "state"
+    now = dt.datetime.now(SEOUL)
+    end = last_day(now)
+    index = [index_info("KOSPI", "코스피", end), index_info("KOSDAQ", "코스닥", end)]
+    day = pd.Timestamp(index[0]["date"])
+    uni = universe()
+    log(f"국장 종목 {len(uni):,}개, 기준일 {index[0]['date']}")
+
+    with ThreadPoolExecutor(WORKERS) as ex:
+        done = list(ex.map(lambda c: scan_one(c, end, day), uni["code"]))
+    counts = pd.Series([s for _, s, _ in done]).value_counts().to_dict()
+    log(f"시세: 계산 {counts.get('ok', 0):,}개, 상장 1년 미만 {counts.get('new', 0):,}개, "
+        f"거래 없음 {counts.get('halt', 0):,}개, 실패 {counts.get('fail', 0):,}개")
+    if counts.get("fail", 0) > len(uni) * (1 - MIN_OK) or counts.get("ok", 0) < 1000:
+        raise RuntimeError("네이버 시세를 충분히 받지 못했습니다")
+
+    df = uni.merge(pd.DataFrame.from_dict({c: m for c, s, m in done if s == "ok"}, orient="index"),
+                   left_on="code", right_index=True).reset_index(drop=True)
+    df["rs"] = np.clip(np.ceil(df["rs_raw"].rank(pct=True) * 99), 1, 99).astype(int)
+    df["score"] = (df[["c1", "c2", "c4", "c5", "c6", "c7"]].sum(axis=1)
+                   + (df["trend_days"] >= BASE_MONTHS * TD_MONTH) + (df["rs"] >= BASE_RS))
+    keep = df[df["score"] >= 7].sort_values(["score", "rs"], ascending=False)
+    ind = industries()
+
+    def r(x, n=5):
+        return float(f"{float(x):.{n}g}")
+
+    cols = ["t", "name", "market", "mcap", "tier", "sector", "price", "value", "rs", "from_high", "from_low",
+            "trend_days", "c1", "c2", "c4", "c5", "c6", "c7"]
+    rows = [[x.code, x.name, x.market, x.mcap, tier(x.mcap), ind.get(x.code, "미분류"), x.price, r(x.value, 4), int(x.rs),
+             r(x.from_high), r(x.from_low), int(x.trend_days), int(x.c1), int(x.c2), int(x.c4), int(x.c5), int(x.c6), int(x.c7)]
+            for x in keep.itertuples(index=False)]
+    meta = {"time_kst": now.strftime("%Y-%m-%d %H:%M"), "timestamp": now.timestamp(), "price_date": index[0]["date"],
+            "source": "naver", "universe": int(len(uni)), "evaluated": int(len(df)),
+            "passed": int((keep["score"] == 8).sum()), "near": int((keep["score"] == 7).sum()), "index": index}
+    write_json({"meta": meta, "cols": cols, "rows": rows}, os.path.join(state, "trend.json"))
+    log(f"완료: 8개 충족 {meta['passed']}개, 7개 충족 {meta['near']}개, {(time.time() - started) / 60:.1f}분")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        log(f"국장 스캔 실패: {type(e).__name__}: {e}")
+        sys.exit(1)

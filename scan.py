@@ -36,6 +36,7 @@ WORKERS = 6
 CALENDAR_DAYS = 800      # 200일선 상승 기간을 1년 넘게 셀 수 있는 만큼
 CLOSE_READY = dt.time(15, 45)   # 이 시각 전에 돌면 그날 장중 시세는 쓰지 않음
 CHART_WEEKS = 52         # 화면에 그리는 주봉 개수
+AFTER_MARKET_END = dt.time(20, 0)   # 애프터마켓(16~20시)이 끝나야 네이버의 그날 종가가 더 바뀌지 않음
 MIN_OK = 0.95            # 시세를 이만큼도 못 받으면 실패로 처리해 지난 결과를 그대로 둠
 TIERS = [(10e12, "10조 원 이상"), (1e12, "1조~10조 원"), (3e11, "3천억~1조 원"), (1e11, "1천억~3천억 원"), (0, "1천억 원 미만")]
 NEWS_DAYS, NEWS_PER_STOCK = 14, 3
@@ -316,6 +317,7 @@ def main():
              r(x.from_high), r(x.from_low), int(x.trend_days), int(x.c1), int(x.c2), int(x.c4), int(x.c5), int(x.c6), int(x.c7), r(x.chg), x.chart]
             for x in keep.itertuples(index=False)]
     meta = {"time_kst": now.strftime("%Y-%m-%d %H:%M"), "timestamp": now.timestamp(), "price_date": index[0]["date"],
+            "final": not (day.date() == now.date() and now.time() < AFTER_MARKET_END),
             "source": "naver", "universe": int(len(uni)), "evaluated": int(len(df)),
             "passed": int((keep["score"] == 8).sum()), "near": int((keep["score"] == 7).sum()), "index": index}
     write_json({"meta": meta, "cols": cols, "rows": rows, "news": news}, os.path.join(state, "trend.json"))
